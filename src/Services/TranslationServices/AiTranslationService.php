@@ -3,6 +3,7 @@
 namespace NextDeveloper\I18n\Services\TranslationServices;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\TransferException;
 use Illuminate\Support\Facades\Log;
@@ -16,6 +17,8 @@ use Illuminate\Support\Facades\Log;
  */
 class AiTranslationService
 {
+    private const MAX_ATTEMPTS = 3;
+
     protected Client $client;
 
     /**
@@ -56,22 +59,39 @@ class AiTranslationService
             return $text;
         }
 
-        try {
-            $response = $this->client->post('chat/completions', [
-                'json' => [
-                    'model'       => config('i18n.services.ai_gateway.model') ?: 'translation',
-                    'messages'    => [
-                        ['role' => 'system', 'content' => $this->buildTranslationPrompt($targetLocale, $sourceLocale)],
-                        ['role' => 'user', 'content' => $text],
-                    ],
-                    'temperature' => 0.3,
-                    'max_tokens'  => (int) config('i18n.services.ai_gateway.max_tokens', 8192),
+        $request = [
+            'json' => [
+                'model'       => config('i18n.services.ai_gateway.model') ?: 'translation',
+                'messages'    => [
+                    ['role' => 'system', 'content' => $this->buildTranslationPrompt($targetLocale, $sourceLocale)],
+                    ['role' => 'user', 'content' => $text],
                 ],
-            ]);
-        } catch (GuzzleException $e) {
-            Log::error('[i18n.AiTranslationService] AI gateway request failed: ' . $e->getMessage());
+                'temperature' => 0.3,
+                'max_tokens'  => (int) config('i18n.services.ai_gateway.max_tokens', 8192),
+            ],
+        ];
 
-            throw $e;
+        // 429 = rate or budget limit on the key: retry with backoff. 401 (bad key) and other
+        // errors are not retried.
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                $response = $this->client->post('chat/completions', $request);
+                break;
+            } catch (ClientException $e) {
+                if ($e->getResponse()->getStatusCode() === 429 && $attempt < self::MAX_ATTEMPTS) {
+                    $retryAfter = (int) $e->getResponse()->getHeaderLine('Retry-After');
+                    usleep(($retryAfter > 0 ? min($retryAfter, 10) * 1000 : 1000 * $attempt) * 1000);
+                    continue;
+                }
+
+                Log::error('[i18n.AiTranslationService] AI gateway request failed: ' . $e->getMessage());
+
+                throw $e;
+            } catch (GuzzleException $e) {
+                Log::error('[i18n.AiTranslationService] AI gateway request failed: ' . $e->getMessage());
+
+                throw $e;
+            }
         }
 
         $result = json_decode($response->getBody()->getContents(), true);
