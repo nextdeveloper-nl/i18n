@@ -7,16 +7,14 @@ return [
         ]
     ],
     'services' => [
-        // PlusClouds AI service (leo4.ai-assistance-v2). Same AI_API_* variables the apps use.
-        'ai'    => [
-            'url'             => env('AI_API_URL', 'https://ai2.plusclouds.com'),
-            // With 'account' set: the AI service's internal key, calls go to /internal/ and are
-            // billed to that account. Without it: an IAM token billed to its own account.
-            'key'             => env('AI_API_TOKEN'),
-            'account'         => env('AI_API_ACCOUNT'),
-            'helper'          => env('AI_TRANSLATION_HELPER', 'intelligences/commons/text-prompt'),
-            // Empty = the helper's default model.
-            'model'           => env('AI_TRANSLATION_MODEL'),
+        // PlusClouds AI gateway: OpenAI-compatible, model aliases with gateway-side fallbacks.
+        'ai_gateway'    => [
+            'url'             => env('AI_GATEWAY_URL', 'https://ai2.plusclouds.com/ai/v1'),
+            // sk-pc-... API key; runs are billed to the key's account.
+            'key'             => env('AI_GATEWAY_KEY'),
+            // Model alias on the gateway.
+            'model'           => env('AI_TRANSLATION_MODEL', 'translation'),
+            'max_tokens'      => env('AI_TRANSLATION_MAX_TOKENS', 8192),
             'timeout'         => env('AI_TRANSLATION_TIMEOUT', 120),
             'connect_timeout' => env('AI_TRANSLATION_CONNECT_TIMEOUT', 10),
         ],

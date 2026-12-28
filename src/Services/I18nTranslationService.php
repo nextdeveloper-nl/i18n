@@ -117,7 +117,7 @@ class I18nTranslationService extends AbstractI18nTranslationService {
         $translatorModel = config('i18n.translator.default_model');
 
         // Instantiate the translator based on the configured model.
-        // The PlusClouds AI service is the default. The LiteLLM proxy is retired, so 'litellm'
+        // The PlusClouds AI gateway is the default. The LiteLLM proxy is retired, so 'litellm'
         // (still set as TRANSLATOR_MODEL in older environments) maps to it as well.
         $translator = match ($translatorModel) {
             'claude'        => new ClaudeTranslationService(),

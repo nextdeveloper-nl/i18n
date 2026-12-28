@@ -8,12 +8,9 @@ use GuzzleHttp\Exception\TransferException;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Translates text with the PlusClouds AI service (leo4.ai-assistance-v2) through its
- * intelligences/commons/text-prompt helper, which answers the model output as {"text": "..."}.
- *
- * With i18n.services.ai.account set, calls go to the service-to-service /internal/ route with
- * an envelope (key = the AI service's internal key) and are billed to that account. Without
- * it, the key is an IAM token billed to its own account.
+ * Translates text with the PlusClouds AI gateway: OpenAI-compatible chat completions
+ * (POST {url}/chat/completions, Bearer sk-pc-... API key, billed to the key's account) with a
+ * model alias, default `translation`, whose fallback chain is configured on the gateway.
  *
  * Replaces the LiteLLM translator: the LiteLLM proxy is retired.
  */
@@ -22,20 +19,20 @@ class AiTranslationService
     protected Client $client;
 
     /**
-     * @throws \Exception If the AI service is not configured.
+     * @throws \Exception If the AI gateway is not configured.
      */
     public function __construct(?Client $client = null)
     {
-        if (!config('i18n.services.ai.url') || !config('i18n.services.ai.key')) {
-            throw new \Exception('AI translation service is not configured properly (i18n.services.ai.url / key).');
+        if (!config('i18n.services.ai_gateway.url') || !config('i18n.services.ai_gateway.key')) {
+            throw new \Exception('AI gateway is not configured properly (i18n.services.ai_gateway.url / key).');
         }
 
         $this->client = $client ?? new Client([
-            'base_uri'        => rtrim(config('i18n.services.ai.url'), '/') . '/',
-            'timeout'         => (int) config('i18n.services.ai.timeout', 120),
-            'connect_timeout' => (int) config('i18n.services.ai.connect_timeout', 10),
+            'base_uri'        => rtrim(config('i18n.services.ai_gateway.url'), '/') . '/',
+            'timeout'         => (int) config('i18n.services.ai_gateway.timeout', 120),
+            'connect_timeout' => (int) config('i18n.services.ai_gateway.connect_timeout', 10),
             'headers'         => [
-                'Authorization' => 'Bearer ' . config('i18n.services.ai.key'),
+                'Authorization' => 'Bearer ' . config('i18n.services.ai_gateway.key'),
                 'Accept'        => 'application/json',
             ],
         ]);
@@ -51,7 +48,7 @@ class AiTranslationService
      * @param string $targetLocale The target locale based on ISO-639-1 code.
      * @param string|null $sourceLocale The source locale based on ISO-639-1 code (optional).
      * @return string The translated text.
-     * @throws GuzzleException If the AI service fails or answers no text.
+     * @throws GuzzleException If the gateway fails or answers no text.
      */
     public function translate(string $text, string $targetLocale, ?string $sourceLocale = null): string
     {
@@ -59,38 +56,32 @@ class AiTranslationService
             return $text;
         }
 
-        $account = config('i18n.services.ai.account');
-
-        $payload = [
-            'prompt'  => $this->buildTranslationPrompt($targetLocale, $sourceLocale),
-            'content' => $text,
-        ];
-
-        if ($model = config('i18n.services.ai.model')) {
-            $payload['model'] = $model;
-        }
-
-        if ($account) {
-            $payload['envelope'] = ['account' => $account];
-        }
-
-        $path = ($account ? 'internal/' : '') . ltrim(config('i18n.services.ai.helper', 'intelligences/commons/text-prompt'), '/');
-
         try {
-            $response = $this->client->post($path, ['json' => $payload]);
+            $response = $this->client->post('chat/completions', [
+                'json' => [
+                    'model'       => config('i18n.services.ai_gateway.model') ?: 'translation',
+                    'messages'    => [
+                        ['role' => 'system', 'content' => $this->buildTranslationPrompt($targetLocale, $sourceLocale)],
+                        ['role' => 'user', 'content' => $text],
+                    ],
+                    'temperature' => 0.3,
+                    'max_tokens'  => (int) config('i18n.services.ai_gateway.max_tokens', 8192),
+                ],
+            ]);
         } catch (GuzzleException $e) {
-            Log::error('[i18n.AiTranslationService] AI service request failed: ' . $e->getMessage());
+            Log::error('[i18n.AiTranslationService] AI gateway request failed: ' . $e->getMessage());
 
             throw $e;
         }
 
         $result = json_decode($response->getBody()->getContents(), true);
-        $translation = is_array($result) && is_string($result['text'] ?? null) ? trim($result['text']) : '';
+        $content = $result['choices'][0]['message']['content'] ?? null;
+        $translation = is_string($content) ? trim((string) preg_replace('/<think>.*?<\/think>/is', '', $content)) : '';
 
         if ($translation === '') {
-            Log::error('[i18n.AiTranslationService] AI service answered no translation.');
+            Log::error('[i18n.AiTranslationService] AI gateway answered no translation.');
 
-            throw new TransferException('AI service answered no translation.');
+            throw new TransferException('AI gateway answered no translation.');
         }
 
         return $translation;
