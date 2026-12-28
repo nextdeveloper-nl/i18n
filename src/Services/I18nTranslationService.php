@@ -13,7 +13,7 @@ use NextDeveloper\I18n\Database\Models\I18nTranslation;
 use NextDeveloper\I18n\Services\AbstractServices\AbstractI18nTranslationService;
 use NextDeveloper\I18n\Services\TranslationServices\ClaudeTranslationService;
 use NextDeveloper\I18n\Services\TranslationServices\LeoTransService;
-use NextDeveloper\I18n\Services\TranslationServices\LiteLLMTranslationService;
+use NextDeveloper\I18n\Services\TranslationServices\AiTranslationService;
 use NextDeveloper\I18n\Services\TranslationServices\LlmOceanTranslationService;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
 
@@ -117,12 +117,13 @@ class I18nTranslationService extends AbstractI18nTranslationService {
         $translatorModel = config('i18n.translator.default_model');
 
         // Instantiate the translator based on the configured model.
-        // Google Translate has been removed as a translator option; litellm is now the default.
+        // The PlusClouds AI service is the default. The LiteLLM proxy is retired, so 'litellm'
+        // (still set as TRANSLATOR_MODEL in older environments) maps to it as well.
         $translator = match ($translatorModel) {
             'claude'        => new ClaudeTranslationService(),
             'leotranslator' => new LeoTransService(),
             'llmocean'      => new LlmOceanTranslationService(),
-            default         => new LiteLLMTranslationService(),
+            default         => new AiTranslationService(),
         };
 
         try {

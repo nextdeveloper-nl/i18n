@@ -7,11 +7,18 @@ return [
         ]
     ],
     'services' => [
-        'litellm'    => [
-            'url'   => env('LITELLM_URL', 'http://localhost:4000/'),
-            'key'   => env('LITELLM_KEY'),
-            'model' => env('LITELLM_TRANSLATION_MODEL', 'gpt-4o'),
-            'max_tokens' => env('LITELLM_MAX_TOKENS', 3000),
+        // PlusClouds AI service (leo4.ai-assistance-v2). Same AI_API_* variables the apps use.
+        'ai'    => [
+            'url'             => env('AI_API_URL', 'https://ai2.plusclouds.com'),
+            // With 'account' set: the AI service's internal key, calls go to /internal/ and are
+            // billed to that account. Without it: an IAM token billed to its own account.
+            'key'             => env('AI_API_TOKEN'),
+            'account'         => env('AI_API_ACCOUNT'),
+            'helper'          => env('AI_TRANSLATION_HELPER', 'intelligences/commons/text-prompt'),
+            // Empty = the helper's default model.
+            'model'           => env('AI_TRANSLATION_MODEL'),
+            'timeout'         => env('AI_TRANSLATION_TIMEOUT', 120),
+            'connect_timeout' => env('AI_TRANSLATION_CONNECT_TIMEOUT', 10),
         ],
         'claude'    => [
             'url'        => env('CLAUDE_URL', 'https://api.anthropic.com/v1/'),
@@ -41,7 +48,7 @@ return [
         ],
     ],
     'translator' => [
-        'default_model' => env('TRANSLATOR_MODEL', 'litellm'),
+        'default_model' => env('TRANSLATOR_MODEL', 'ai'),
     ],
     'domain'    =>  [
         'id'    =>  env('I18N_DOMAIN_ID')
