@@ -13,7 +13,7 @@ return [
             // sk-pc-... API key; runs are billed to the key's account.
             'key'             => env('AI_GATEWAY_KEY'),
             // Model alias on the gateway.
-            'model'           => env('AI_TRANSLATION_MODEL', 'translation'),
+            'model'           => env('AI_TRANSLATION_MODEL', 'leo4-translation'),
             'max_tokens'      => env('AI_TRANSLATION_MAX_TOKENS', 8192),
             'timeout'         => env('AI_TRANSLATION_TIMEOUT', 120),
             'connect_timeout' => env('AI_TRANSLATION_CONNECT_TIMEOUT', 10),

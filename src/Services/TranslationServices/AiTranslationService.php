@@ -61,12 +61,13 @@ class AiTranslationService
 
         $request = [
             'json' => [
-                'model'       => config('i18n.services.ai_gateway.model') ?: 'translation',
+                'model'       => config('i18n.services.ai_gateway.model') ?: 'leo4-translation',
                 'messages'    => [
                     ['role' => 'system', 'content' => $this->buildTranslationPrompt($targetLocale, $sourceLocale)],
                     ['role' => 'user', 'content' => $text],
                 ],
                 'temperature' => 0.3,
+                'reasoning_effort' => 'none', // Qwen fallbacks otherwise think until max_tokens
                 'max_tokens'  => (int) config('i18n.services.ai_gateway.max_tokens', 8192),
             ],
         ];
