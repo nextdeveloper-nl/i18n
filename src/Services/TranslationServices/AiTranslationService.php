@@ -3,45 +3,40 @@
 namespace NextDeveloper\I18n\Services\TranslationServices;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Exception\TransferException;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Service class for translating text using a LiteLLM proxy (OpenAI-compatible chat completions API).
+ * Translates text with the PlusClouds AI gateway: OpenAI-compatible chat completions
+ * (POST {url}/chat/completions, Bearer sk-pc-... API key, billed to the key's account) with a
+ * model alias, default `translation`, whose fallback chain is configured on the gateway.
  *
- * @see https://docs.litellm.ai/docs/proxy/user_keys
+ * Replaces the LiteLLM translator: the LiteLLM proxy is retired.
  */
-class LiteLLMTranslationService
+class AiTranslationService
 {
-    /**
-     * @var Client The LiteLLM Translation client.
-     */
+    private const MAX_ATTEMPTS = 3;
+
     protected Client $client;
 
     /**
-     * LiteLLMTranslationService constructor.
-     *
-     * @throws \Exception If the LiteLLM Translation API is not properly configured.
+     * @throws \Exception If the AI gateway is not configured.
      */
-    public function __construct()
+    public function __construct(?Client $client = null)
     {
-        // Check if the LiteLLM Translation API is properly configured.
-        if (
-            !config('i18n.services.litellm.url')
-            || !config('i18n.services.litellm.key')
-            || !config('i18n.services.litellm.model')
-        ) {
-            throw new \Exception('LiteLLM Translation API is not configured properly.');
+        if (!config('i18n.services.ai_gateway.url') || !config('i18n.services.ai_gateway.key')) {
+            throw new \Exception('AI gateway is not configured properly (i18n.services.ai_gateway.url / key).');
         }
 
-        // Instantiate the LiteLLM Translation client with configuration options.
-        $this->client = new Client([
-            'base_uri' => config('i18n.services.litellm.url'),
-            'timeout' => 120, // Response timeout in seconds
-            'connect_timeout' => 120, // Connection timeout in seconds
-            'headers' => [
-                'Authorization' => 'Bearer ' . config('i18n.services.litellm.key'),
-                'Content-Type' => 'application/json',
+        $this->client = $client ?? new Client([
+            'base_uri'        => rtrim(config('i18n.services.ai_gateway.url'), '/') . '/',
+            'timeout'         => (int) config('i18n.services.ai_gateway.timeout', 120),
+            'connect_timeout' => (int) config('i18n.services.ai_gateway.connect_timeout', 10),
+            'headers'         => [
+                'Authorization' => 'Bearer ' . config('i18n.services.ai_gateway.key'),
+                'Accept'        => 'application/json',
             ],
         ]);
     }
@@ -49,53 +44,68 @@ class LiteLLMTranslationService
     /**
      * Translates the given text to the specified target locale.
      *
+     * Failures are thrown, not swallowed, so the caller does not store the untranslated text
+     * as a translation.
+     *
      * @param string $text The text to be translated.
      * @param string $targetLocale The target locale based on ISO-639-1 code.
      * @param string|null $sourceLocale The source locale based on ISO-639-1 code (optional).
-     * @return string The translated text, or the original text if translation fails.
-     * @throws GuzzleException If an error occurs during the translation process.
+     * @return string The translated text.
+     * @throws GuzzleException If the gateway fails or answers no text.
      */
     public function translate(string $text, string $targetLocale, ?string $sourceLocale = null): string
     {
-        // If source and target locales are the same, return the original text without translation
         if ($sourceLocale !== null && $this->normalizeLocale($sourceLocale) === $this->normalizeLocale($targetLocale)) {
             return $text;
         }
 
-        try {
-            $systemPrompt = $this->buildTranslationPrompt($targetLocale, $sourceLocale);
-
-            $response = $this->client->post('chat/completions', [
-                'json' => [
-                    'model' => config('i18n.services.litellm.model'),
-                    'messages' => [
-                        [
-                            'role' => 'system',
-                            'content' => $systemPrompt,
-                        ],
-                        [
-                            'role' => 'user',
-                            'content' => $text,
-                        ],
-                    ],
-                    'temperature' => 0.3, // Low temperature for consistent, accurate translations
-                    'max_tokens' => 8192,
-                    'top_p' => 1.0,
+        $request = [
+            'json' => [
+                'model'       => config('i18n.services.ai_gateway.model') ?: 'leo4-translation',
+                'messages'    => [
+                    ['role' => 'system', 'content' => $this->buildTranslationPrompt($targetLocale, $sourceLocale)],
+                    ['role' => 'user', 'content' => $text],
                 ],
-            ]);
+                'temperature' => 0.3,
+                'reasoning_effort' => 'none', // Qwen fallbacks otherwise think until max_tokens
+                'max_tokens'  => (int) config('i18n.services.ai_gateway.max_tokens', 8192),
+            ],
+        ];
 
-            $result = json_decode($response->getBody()->getContents(), true);
+        // 429 = rate or budget limit on the key: retry with backoff. 401 (bad key) and other
+        // errors are not retried.
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                $response = $this->client->post('chat/completions', $request);
+                break;
+            } catch (ClientException $e) {
+                if ($e->getResponse()->getStatusCode() === 429 && $attempt < self::MAX_ATTEMPTS) {
+                    $retryAfter = (int) $e->getResponse()->getHeaderLine('Retry-After');
+                    usleep(($retryAfter > 0 ? min($retryAfter, 10) * 1000 : 1000 * $attempt) * 1000);
+                    continue;
+                }
 
-            if ($result && isset($result["choices"][0]["message"]["content"])) {
-                return trim($result["choices"][0]["message"]["content"]);
+                Log::error('[i18n.AiTranslationService] AI gateway request failed: ' . $e->getMessage());
+
+                throw $e;
+            } catch (GuzzleException $e) {
+                Log::error('[i18n.AiTranslationService] AI gateway request failed: ' . $e->getMessage());
+
+                throw $e;
             }
-
-            Log::error("[i18n.LiteLLMTranslationService] An error occurred while translating the text: " . $response->getBody()->getContents());
-            return $text;
-        } catch (GuzzleException $e) {
-            Log::error("[i18n.LiteLLMTranslationService] An error occurred while translating the text: " . $e->getMessage());
-            return $text;
         }
+
+        $result = json_decode($response->getBody()->getContents(), true);
+        $content = $result['choices'][0]['message']['content'] ?? null;
+        $translation = is_string($content) ? trim((string) preg_replace('/<think>.*?<\/think>/is', '', $content)) : '';
+
+        if ($translation === '') {
+            Log::error('[i18n.AiTranslationService] AI gateway answered no translation.');
+
+            throw new TransferException('AI gateway answered no translation.');
+        }
+
+        return $translation;
     }
 
     /**

@@ -7,11 +7,16 @@ return [
         ]
     ],
     'services' => [
-        'litellm'    => [
-            'url'   => env('LITELLM_URL', 'http://localhost:4000/'),
-            'key'   => env('LITELLM_KEY'),
-            'model' => env('LITELLM_TRANSLATION_MODEL', 'gpt-4o'),
-            'max_tokens' => env('LITELLM_MAX_TOKENS', 3000),
+        // PlusClouds AI gateway: OpenAI-compatible, model aliases with gateway-side fallbacks.
+        'ai_gateway'    => [
+            'url'             => env('AI_GATEWAY_URL', 'https://ai2.plusclouds.com/ai/v1'),
+            // sk-pc-... API key; runs are billed to the key's account.
+            'key'             => env('AI_GATEWAY_KEY'),
+            // Model alias on the gateway.
+            'model'           => env('AI_TRANSLATION_MODEL', 'leo4-translation'),
+            'max_tokens'      => env('AI_TRANSLATION_MAX_TOKENS', 8192),
+            'timeout'         => env('AI_TRANSLATION_TIMEOUT', 120),
+            'connect_timeout' => env('AI_TRANSLATION_CONNECT_TIMEOUT', 10),
         ],
         'claude'    => [
             'url'        => env('CLAUDE_URL', 'https://api.anthropic.com/v1/'),
@@ -41,7 +46,7 @@ return [
         ],
     ],
     'translator' => [
-        'default_model' => env('TRANSLATOR_MODEL', 'litellm'),
+        'default_model' => env('TRANSLATOR_MODEL', 'ai'),
     ],
     'domain'    =>  [
         'id'    =>  env('I18N_DOMAIN_ID')
